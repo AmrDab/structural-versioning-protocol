@@ -3,6 +3,7 @@ package manifest
 import (
 	"bytes"
 	"fmt"
+	"strings"
 
 	"github.com/Masterminds/semver/v3"
 	"gopkg.in/yaml.v3"
@@ -10,9 +11,18 @@ import (
 
 // The edit functions work on the YAML node tree so comments and key order survive.
 
+// blankMarker stands in for an empty line while the YAML library, which drops them, has the document.
+const blankMarker = "#__svp_blank_line__"
+
 func decode(data []byte) (*yaml.Node, *yaml.Node, error) {
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	for i, l := range lines {
+		if strings.TrimSpace(l) == "" && i != len(lines)-1 {
+			lines[i] = blankMarker
+		}
+	}
 	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
+	if err := yaml.Unmarshal([]byte(strings.Join(lines, "\n")), &doc); err != nil {
 		return nil, nil, err
 	}
 	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
@@ -31,11 +41,51 @@ func encode(doc *yaml.Node) ([]byte, error) {
 	if err := enc.Close(); err != nil {
 		return nil, err
 	}
-	out := buf.Bytes()
+	lines := strings.Split(buf.String(), "\n")
+	for i, l := range lines {
+		if strings.TrimSpace(l) == blankMarker {
+			lines[i] = ""
+		}
+	}
+	out := []byte(strings.Join(lines, "\n"))
 	if _, err := Parse(out); err != nil {
 		return nil, fmt.Errorf("the edit would make svp.yaml invalid: %w", err)
 	}
 	return out, nil
+}
+
+// replaceScalar swaps one scalar's text in place, leaving every other byte of the file alone.
+// ok is false when the node cannot be located exactly, and the caller re-encodes instead.
+func replaceScalar(data []byte, n *yaml.Node, text string) ([]byte, bool) {
+	if n == nil || n.Kind != yaml.ScalarNode || n.Line < 1 || n.Column < 1 {
+		return nil, false
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	if n.Line > len(lines) {
+		return nil, false
+	}
+	line := lines[n.Line-1]
+	start := n.Column - 1
+	var old string
+	switch n.Style {
+	case yaml.DoubleQuotedStyle:
+		old = `"` + n.Value + `"`
+	case yaml.SingleQuotedStyle:
+		old = "'" + n.Value + "'"
+	case 0:
+		old = n.Value
+	default:
+		return nil, false
+	}
+	if start > len(line) || !strings.HasPrefix(line[start:], old) {
+		return nil, false
+	}
+	lines[n.Line-1] = line[:start] + text + line[start+len(old):]
+	out := []byte(strings.Join(lines, ""))
+	if _, err := Parse(out); err != nil {
+		return nil, false
+	}
+	return out, true
 }
 
 func get(m *yaml.Node, key string) *yaml.Node {
@@ -117,6 +167,10 @@ func SetVersion(data []byte, id, version string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Positions in the node tree refer to the text decode saw, which has the same line count.
+	if out, ok := replaceScalar(data, get(n, "version"), `"`+version+`"`); ok {
+		return out, nil
+	}
 	set(n, "version", scalar(version, true))
 	return encode(doc)
 }
@@ -173,6 +227,11 @@ func SetLock(data []byte, id, mode string) ([]byte, error) {
 	n, err := componentNode(root, id)
 	if err != nil {
 		return nil, err
+	}
+	if get(n, "locked") == nil {
+		if out, ok := replaceScalar(data, get(n, "lock"), mode); ok {
+			return out, nil
+		}
 	}
 	remove(n, "locked")
 	set(n, "lock", scalar(mode, false))
@@ -250,6 +309,121 @@ func RemoveFeature(data []byte, id string) ([]byte, error) {
 			}
 		}
 		grants.Content = kept
+	}
+	return encode(doc)
+}
+
+// PublicView rewrites a manifest for the exported public tree: it is marked `view: public`,
+// private components keep only what a contributor needs to build against them, and private
+// features that publish no interfaces disappear.
+func PublicView(data []byte) ([]byte, error) {
+	m, err := Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	if m.View == ViewPublic {
+		return nil, fmt.Errorf("this is already a public view")
+	}
+	doc, root, err := decode(data)
+	if err != nil {
+		return nil, err
+	}
+	// view: public goes right after the protocol version.
+	remove(root, "view")
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "svp" {
+			rest := append([]*yaml.Node{scalar("view", false), scalar(ViewPublic, false)}, root.Content[i+2:]...)
+			root.Content = append(root.Content[:i+2:i+2], rest...)
+			break
+		}
+	}
+	dropped := map[string]bool{}
+	private := map[string]bool{}
+	// Comments written next to a private component may describe it, so they are withheld too.
+	// Blank-line markers are comments as well and are kept.
+	var uncomment func(n *yaml.Node)
+	uncomment = func(n *yaml.Node) {
+		clean := func(c string) string {
+			var kept []string
+			for _, l := range strings.Split(c, "\n") {
+				if strings.TrimSpace(l) == blankMarker {
+					kept = append(kept, l)
+				}
+			}
+			return strings.Join(kept, "\n")
+		}
+		n.HeadComment, n.LineComment, n.FootComment = clean(n.HeadComment), "", clean(n.FootComment)
+		for _, c := range n.Content {
+			uncomment(c)
+		}
+	}
+	keyOf := func(m *yaml.Node, key string) *yaml.Node {
+		for i := 0; m != nil && i+1 < len(m.Content); i += 2 {
+			if m.Content[i].Value == key {
+				return m.Content[i]
+			}
+		}
+		return nil
+	}
+	strip := func(n *yaml.Node, keep ...string) {
+		uncomment(n)
+		allowed := map[string]bool{}
+		for _, k := range keep {
+			allowed[k] = true
+		}
+		kept := n.Content[:0]
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if allowed[n.Content[i].Value] {
+				kept = append(kept, n.Content[i], n.Content[i+1])
+			}
+		}
+		n.Content = kept
+		set(n, "visibility", scalar(Private, false))
+		set(n, "license", scalar(Proprietary, false))
+	}
+	if m.Foundation.Visibility == Private {
+		private[m.Foundation.ID] = true
+		uncomment(keyOf(root, "foundation"))
+		strip(get(root, "foundation"), "id", "version", "path", "interfaces")
+	}
+	features := get(root, "features")
+	for id, c := range m.Features {
+		if c.Visibility != Private {
+			continue
+		}
+		private[id] = true
+		if len(c.Interfaces) == 0 {
+			dropped[id] = true
+			remove(features, id)
+			continue
+		}
+		uncomment(keyOf(features, id))
+		strip(get(features, id), "version", "path", "interfaces", "foundation_compatibility")
+	}
+	if features != nil {
+		for i := 1; i < len(features.Content); i += 2 {
+			if d := get(features.Content[i], "depends_on"); d != nil && d.Kind == yaml.SequenceNode {
+				kept := d.Content[:0]
+				for _, x := range d.Content {
+					if !dropped[x.Value] {
+						kept = append(kept, x)
+					}
+				}
+				d.Content = kept
+			}
+		}
+	}
+	if grants := get(root, "grants"); grants != nil && grants.Kind == yaml.SequenceNode {
+		kept := grants.Content[:0]
+		for _, g := range grants.Content {
+			if c := get(g, "component"); c != nil && !private[c.Value] {
+				kept = append(kept, g)
+			}
+		}
+		grants.Content = kept
+		if len(kept) == 0 {
+			grants.Style = yaml.FlowStyle
+		}
 	}
 	return encode(doc)
 }

@@ -153,3 +153,163 @@ func TestAddFeatureWithoutFeaturesKey(t *testing.T) {
 		t.Errorf("feature not added")
 	}
 }
+
+func TestPublicView(t *testing.T) {
+	src := `svp: "0.1.0"
+project: {name: demo, version: "1.0.0"}
+protocol: {owners: [alice]}
+# secret-plan: the foundation hides the pricing engine
+foundation:
+  id: core
+  version: "1.0.0" # secret-plan inline
+  path: core
+  lock: read-only
+  owners: [alice]
+  interfaces: [core/interfaces]
+features:
+  # public-note: anyone may patch this
+  open:
+    version: "1.0.0"
+    path: features/open
+    visibility: public
+    license: MIT
+    owners: [bob]
+    depends_on: [hidden, sdk]
+  # secret-plan: hidden feature notes
+  hidden:
+    version: "1.0.0"
+    path: features/hidden
+    owners: [carol]
+  sdk:
+    version: "2.0.0"
+    path: features/sdk
+    lock: read-only
+    owners: [carol]
+    interfaces: [features/sdk/api]
+grants:
+  - {component: core, to: dave, expires: "2026-12-31", reason: "x"}
+  - {component: open, to: dave, expires: "2026-12-31", reason: "y"}
+`
+	out, err := PublicView([]byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := mustParse(t, out)
+	if m.View != ViewPublic {
+		t.Errorf("view %q", m.View)
+	}
+	if m.Features["hidden"] != nil {
+		t.Errorf("private feature without interfaces must be dropped")
+	}
+	if got := m.Features["open"]; len(got.DependsOn) != 1 || got.DependsOn[0] != "sdk" || len(got.Owners) != 1 {
+		t.Errorf("open: %+v", got)
+	}
+	sdk := m.Features["sdk"]
+	if sdk == nil || len(sdk.Owners) != 0 || sdk.Version != "2.0.0" || len(sdk.Interfaces) != 1 || sdk.Visibility != Private {
+		t.Errorf("sdk: %+v", sdk)
+	}
+	if len(m.Foundation.Owners) != 0 || len(m.Foundation.Interfaces) != 1 || m.Foundation.License != Proprietary {
+		t.Errorf("foundation: %+v", m.Foundation)
+	}
+	if len(m.Grants) != 1 || m.Grants[0].Component != "open" {
+		t.Errorf("grants: %+v", m.Grants)
+	}
+	if !strings.Contains(string(out), "public-note") {
+		t.Errorf("comments on public components should survive:\n%s", out)
+	}
+	for _, leak := range []string{"carol", "hidden", "read-only", "secret-plan"} {
+		if strings.Contains(string(out), leak) {
+			t.Errorf("public manifest still mentions %q:\n%s", leak, out)
+		}
+	}
+	if _, err := PublicView(out); err == nil {
+		t.Errorf("a public view cannot be exported again")
+	}
+}
+
+const formatted = `# header
+
+svp: "0.1.0"
+
+project:
+  name: demo
+  version: "1.0.0"
+
+# the plate
+foundation:
+  id: core
+  version: "1.0.0"   # aligned comment
+  path: core
+  lock: read-only
+
+features:
+  greeting:
+    version: '1.0.0'
+    path: features/greeting
+
+  clock:
+    version: 1.2.3
+    path: features/clock
+
+grants: []
+`
+
+func changedLines(a, b string) int {
+	la, lb := strings.Split(a, "\n"), strings.Split(b, "\n")
+	if len(la) != len(lb) {
+		return -1
+	}
+	n := 0
+	for i := range la {
+		if la[i] != lb[i] {
+			n++
+		}
+	}
+	return n
+}
+
+func TestScalarEditsChangeExactlyOneLine(t *testing.T) {
+	for _, id := range []string{"core", "greeting", "clock", "project"} {
+		out, err := SetVersion([]byte(formatted), id, "9.9.9")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := changedLines(formatted, string(out)); n != 1 {
+			t.Errorf("bumping %s changed %d lines:\n%s", id, n, out)
+		}
+		if v, _ := CurrentVersion(out, id); v != "9.9.9" {
+			t.Errorf("%s version is %q", id, v)
+		}
+	}
+	out, err := SetLock([]byte(formatted), "core", LockApproval)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := changedLines(formatted, string(out)); n != 1 {
+		t.Errorf("SetLock changed %d lines:\n%s", n, out)
+	}
+	crlf := strings.ReplaceAll(formatted, "\n", "\r\n")
+	out, err = SetVersion([]byte(crlf), "clock", "2.0.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "version: \"2.0.0\"\r\n") || strings.Count(string(out), "\r\n") != strings.Count(crlf, "\r\n") {
+		t.Errorf("CRLF line endings were not preserved")
+	}
+}
+
+func TestStructuralEditsKeepBlankLinesAndComments(t *testing.T) {
+	out, err := AddFeature([]byte(formatted), Component{ID: "quotes", Version: "0.1.0", Path: "features/quotes", Lock: LockUnlocked, Visibility: Private, License: Proprietary})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(out)
+	for _, want := range []string{"# header\n\nsvp:", "\n\n# the plate\nfoundation:", "path: features/greeting\n\n  clock:", "# aligned comment", "\n\ngrants: []"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lost formatting %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "svp_blank") {
+		t.Errorf("marker leaked:\n%s", got)
+	}
+}

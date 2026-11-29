@@ -1,0 +1,9 @@
+{
+  "name": "svp-demo-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node core/runtime/main.ts",
+    "test": "node --test"
+  }
+}

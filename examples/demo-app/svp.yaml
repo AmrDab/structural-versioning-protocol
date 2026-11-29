@@ -1,0 +1,72 @@
+svp: "0.1.0"
+
+project:
+  name: demo-app
+  version: "1.0.0"
+
+# Protocol owners may change this file and the protected paths.
+protocol:
+  owners: [alice]
+  protected: ["README.md", "package.json"]
+  public_paths: ["README.md", "package.json", ".gitignore"]
+
+# The plate: runs on its own, private and proprietary, read-only without a grant.
+foundation:
+  id: core
+  version: "1.0.0"
+  path: core
+  lock: read-only
+  owners: [alice]
+  visibility: private
+  license: proprietary
+  # The published SDK: the only foundation paths a feature may import.
+  interfaces: [core/interfaces]
+
+# The food: each feature is versioned, locked, licensed and published on its own.
+features:
+  greeting:
+    version: "1.0.0"
+    path: features/greeting
+    foundation_compatibility: ">=1.0.0 <2.0.0"
+    # Community patches welcome.
+    lock: unlocked
+    owners: [bob]
+    visibility: public
+    license: MIT
+    interfaces: []
+    depends_on: []
+
+  clock:
+    version: "1.1.0"
+    path: features/clock
+    foundation_compatibility: ">=1.0.0 <2.0.0"
+    # Maintainers only.
+    lock: approval-required
+    owners: [bob]
+    visibility: public
+    license: Apache-2.0
+    interfaces: []
+    depends_on: []
+
+  notes:
+    version: "2.0.1"
+    path: features/notes
+    foundation_compatibility: ">=1.0.0 <2.0.0"
+    lock: read-only
+    owners: [carol]
+    visibility: private
+    license: proprietary
+    interfaces: []
+    depends_on: []
+
+grants: []
+
+policies:
+  foundation_independence: required
+  circular_dependencies: prohibited
+  undeclared_dependencies: prohibited
+  cross_component_writes: prohibited
+  feature_removability: required
+  unauthorized_manifest_changes: prohibited
+  feature_addition: open
+  unowned_paths: prohibited
