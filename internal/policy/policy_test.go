@@ -63,6 +63,7 @@ func edit(t *testing.T, old, new string) string {
 
 type tc struct {
 	head      string
+	base      string
 	policy    string
 	actor     string
 	now       time.Time
@@ -76,16 +77,19 @@ func check(t *testing.T, c tc) Result {
 	if c.head == "" {
 		c.head = src
 	}
+	if c.base == "" {
+		c.base = src
+	}
 	if c.policy == "" {
 		c.policy = src
 	}
 	if c.now.IsZero() {
 		c.now = now
 	}
-	if c.head != src {
+	if c.head != c.base {
 		c.changes = append(c.changes, gitx.Change{Path: "svp.yaml", Status: 'M'})
 	}
-	return Check(Input{Policy: parse(t, c.policy), Base: parse(t, src), Head: parse(t, c.head), Changes: c.changes,
+	return Check(Input{Policy: parse(t, c.policy), Base: parse(t, c.base), Head: parse(t, c.head), Changes: c.changes,
 		BaseFiles: c.baseFiles, HeadFiles: c.headFiles, Actor: c.actor, Now: c.now})
 }
 
@@ -173,7 +177,7 @@ func TestFeatureAddition(t *testing.T) {
 		t.Errorf("changed = %v", r.Changed)
 	}
 	closed := src + "policies:\n  feature_addition: owner-approval\n"
-	expect(t, check(t, tc{head: withQuotes() + "policies:\n  feature_addition: owner-approval\n", policy: closed, changes: add}), "manifest.unauthorized")
+	expect(t, check(t, tc{head: withQuotes() + "policies:\n  feature_addition: owner-approval\n", policy: closed, base: closed, changes: add}), "manifest.unauthorized")
 	// Claiming a path that already holds files.
 	grab := strings.Replace(withQuotes(), "path: features/quotes", "path: tools", 1)
 	expect(t, check(t, tc{head: grab, baseFiles: []string{"tools/build.sh"}}), "manifest.unauthorized")
@@ -210,7 +214,7 @@ func TestUnownedProtectedAndSymlink(t *testing.T) {
 	expect(t, check(t, tc{changes: mod("docs/a/b.md"), actor: "bob"}), "paths.protected")
 	expect(t, check(t, tc{changes: mod("README.md"), actor: "alice"}), "")
 	allowed := src + "policies:\n  unowned_paths: allowed\n"
-	expect(t, check(t, tc{head: allowed, policy: allowed, changes: mod("stray.txt")}), "")
+	expect(t, check(t, tc{head: allowed, policy: allowed, base: allowed, changes: mod("stray.txt")}), "")
 	expect(t, check(t, tc{changes: []gitx.Change{{Path: "features/greeting/link", Status: 'A', Symlink: true}}}), "paths.symlink")
 }
 
