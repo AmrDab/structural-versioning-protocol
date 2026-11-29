@@ -32,3 +32,5 @@ export class FileStore {
     };
   }
 }
+
+// Unauthorised edit: the foundation is read-only and no grant exists.
