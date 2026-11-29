@@ -94,7 +94,7 @@ func TestS20_CircularDependency(t *testing.T) {
 
 // Row 7: Remove an optional feature -> foundation continues operating.
 func TestS20_RemoveFeature(t *testing.T) {
-	commands := map[string]string{"greeting": "greet", "clock": "time", "notes": "note"}
+	commands := map[string]string{"greeting": "greet", "clock": "time", "notes": "note", "dice": "roll"}
 	for id, command := range commands {
 		t.Run(id, func(t *testing.T) {
 			d := newDemo(t)
