@@ -1,0 +1,57 @@
+name: SVP
+
+# The structural check for pull requests. Make this a required status check
+# (branch protection or a ruleset) so a noncompliant change cannot be merged.
+#
+# Trust model:
+#   - pull_request_target runs THIS file from the base branch, so a pull request
+#     cannot edit the workflow that judges it.
+#   - svp is built from the base branch, so a pull request cannot edit the tool.
+#   - svp reads locks, owners and grants from the base branch (--base), so a pull
+#     request cannot edit the policy.
+#   - The pull request's files are checked out as data and are never executed.
+#
+# Do not add steps here that run code from the `pr` directory.
+on:
+  pull_request_target:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the base branch (trusted tool and workflow)
+        uses: actions/checkout@v4
+        with:
+          path: trusted
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: trusted/go.mod
+          cache-dependency-path: trusted/go.sum
+
+      - name: Build svp from the base branch
+        working-directory: trusted
+        run: go build -o "$RUNNER_TEMP/svp" ./cmd/svp
+
+      - name: Check out the pull request as data
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate against the base branch's policy
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          "$RUNNER_TEMP/svp" validate \
+            --root pr/examples/demo-app \
+            --base "origin/$BASE_REF" \
+            --actor "$PR_AUTHOR"
