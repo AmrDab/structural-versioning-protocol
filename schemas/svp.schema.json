@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:svp:manifest:0.1.0",
+  "title": "SVP manifest (svp.yaml)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["svp", "project", "foundation"],
+  "properties": {
+    "svp": { "type": "string", "pattern": "^0\\.1\\.[0-9]+$" },
+    "view": { "enum": ["public"] },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 }
+      }
+    },
+    "protocol": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "owners": { "$ref": "#/$defs/stringList" },
+        "protected": { "$ref": "#/$defs/stringList" },
+        "public_paths": { "$ref": "#/$defs/stringList" }
+      }
+    },
+    "foundation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "version", "path"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "version": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "lock": { "$ref": "#/$defs/lock" },
+        "locked": { "type": "boolean" },
+        "owners": { "$ref": "#/$defs/stringList" },
+        "visibility": { "$ref": "#/$defs/visibility" },
+        "license": { "type": "string", "minLength": 1 },
+        "interfaces": { "$ref": "#/$defs/stringList" },
+        "depends_on": { "type": "array", "maxItems": 0 }
+      }
+    },
+    "features": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "path"],
+        "properties": {
+          "version": { "type": "string", "minLength": 1 },
+          "path": { "type": "string", "minLength": 1 },
+          "foundation_compatibility": { "type": "string", "minLength": 1 },
+          "lock": { "$ref": "#/$defs/lock" },
+          "locked": { "type": "boolean" },
+          "owners": { "$ref": "#/$defs/stringList" },
+          "visibility": { "$ref": "#/$defs/visibility" },
+          "license": { "type": "string", "minLength": 1 },
+          "interfaces": { "$ref": "#/$defs/stringList" },
+          "depends_on": { "type": "array", "items": { "$ref": "#/$defs/id" } },
+          "permissions": { "type": "object" },
+          "resources": { "type": "object" }
+        }
+      }
+    },
+    "grants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["component", "to", "expires", "reason"],
+        "properties": {
+          "component": { "$ref": "#/$defs/id" },
+          "to": { "type": "string", "minLength": 1 },
+          "expires": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+          "reason": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "policies": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "foundation_independence": { "const": "required" },
+        "circular_dependencies": { "const": "prohibited" },
+        "undeclared_dependencies": { "const": "prohibited" },
+        "cross_component_writes": { "const": "prohibited" },
+        "feature_removability": { "const": "required" },
+        "unauthorized_manifest_changes": { "const": "prohibited" },
+        "feature_addition": { "enum": ["open", "owner-approval"] },
+        "unowned_paths": { "enum": ["allowed", "prohibited"] }
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "lock": { "enum": ["unlocked", "read-only", "approval-required"] },
+    "visibility": { "enum": ["public", "private"] },
+    "stringList": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+  }
+}
