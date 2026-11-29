@@ -1,7 +1,7 @@
 # SVP proof of concept: design
 
 Date: 2026-11-28
-Status: awaiting approval
+Status: approved by the owner on 2026-11-28, with selective component openness added at their request
 Source: "Structural Versioning Protocol, Technical Proposal and Development Specification, Draft 0.1.0" (the proposal). Section numbers below refer to it.
 
 ## 1. Intent
@@ -21,6 +21,7 @@ This project is the proposal's section 25 assignment: a working proof of concept
 - One automated compliance test per row of the section 20 table.
 - GitHub Actions workflows that run the check using policy and tooling from the protected branch.
 - A short `SPECIFICATION.md` stating the rules this tool actually enforces.
+- **Selective component openness** as a first-class capability: each component declares its visibility and licence, the validator proves that public components stand on public interfaces alone, and `svp export` produces the publishable tree. See section 8.
 
 **Non-goals** (later phases of the proposal's roadmap)
 
@@ -32,12 +33,14 @@ This project is the proposal's section 25 assignment: a working proof of concept
 - Enforcing the `permissions` and `resources` manifest blocks. They are accepted by the schema and ignored, and `svp status` says so.
 - Language adapters other than TypeScript/JavaScript.
 - Governing the SVP repository itself with SVP. Only the demo application is governed.
+- For openness: repository access control, distributing a compiled foundation, licence compatibility analysis, and syncing community contributions from a public tree back into the private one. The proof of concept produces and verifies the public tree; hosting and syncing it are later work.
 - Publishing to GitHub. The workflows are written and tested locally; creating a public repository and opening demo pull requests is a separate step that needs the owner's go-ahead.
 
 **Anti-goals**
 
 - Claiming more than is enforced. The README, `svp status` and every report state "enforcement level 1: detection at validation time; local writes are not prevented; not a security boundary". This is required by sections 13, 16 and 20.
 - Silently passing what cannot be analysed. Anything the analyzer cannot resolve is reported as `unknown`.
+- Suggesting that `visibility: private` hides anything. A private directory inside a public repository is public. Privacy comes only from publishing the exported tree instead of the full one, and the documentation says so. It also says that an application with a proprietary foundation is not open-source software as a whole, even when its public components genuinely are.
 
 ## 3. Constraints
 
@@ -79,7 +82,7 @@ SVP/
 │   └── validate/                orchestrates the checks
 ├── schemas/svp.schema.json      embedded into the binary
 ├── examples/demo-app/           the governed demo (section 9)
-├── compliance-tests/            section 20 scenarios (section 10)
+├── compliance-tests/            section 20 scenarios (section 12)
 ├── .github/workflows/
 └── docs/
 ```
@@ -98,6 +101,7 @@ project:
 protocol:
   owners: [alice]                # may change the manifest and protected paths
   protected: ["README.md"]       # extra paths, relative to the root, only protocol owners may change; svp.yaml is always protected
+  public_paths: ["README.md"]    # unowned files included in `svp export`
 
 foundation:
   id: core
@@ -105,7 +109,9 @@ foundation:
   path: core
   lock: read-only
   owners: [alice]
-  interfaces: [core/interfaces]  # the only foundation paths features may import
+  visibility: private            # public | private
+  license: proprietary           # SPDX identifier, or "proprietary"
+  interfaces: [core/interfaces]  # the only foundation paths features may import; always part of the public surface
 
 features:
   greeting:
@@ -114,6 +120,8 @@ features:
     foundation_compatibility: ">=1.0.0 <2.0.0"
     lock: unlocked
     owners: [bob]
+    visibility: public
+    license: MIT
     interfaces: []               # paths other features may import, if they declare the dependency
     depends_on: []               # ids of other features
 
@@ -136,11 +144,12 @@ policies:
 - Component ids match `^[a-z][a-z0-9-]*$`.
 - Each feature may carry the proposal's `permissions` and `resources` blocks, and the foundation may carry `depends_on` (which must be empty). `permissions` and `resources` are free-form objects. Every other unknown key, at any level, is a schema error.
 - Actor names in the demo manifest are fictional (`alice`, `bob`), and the compliance tests use them. The README says to replace them with real logins when the demo is published. *(My call.)*
-- The proposal itself is saved as `docs/proposal-0.1.0.md` in the first build step, so the repository is self-contained.
+- `visibility` defaults to `private` and `license` to `proprietary`, so nothing becomes public by omission.
+- An optional top-level `view: public` marks a manifest produced by `svp export` (section 8). It is never written by hand.
 
 ### Governed tree
 
-The governed tree is the directory holding `svp.yaml` (the root) and everything under it. Changed paths outside the root are ignored and counted in the report as `outside_root`. Globs in `protocol.protected` are relative to the root and cannot reach outside it. Files ignored by git are not part of any change. In the demo the root is `examples/demo-app`, so the tool's own source and the repository's workflows are not governed; the workflows are protected by the `pull_request_target` design in section 12 instead.
+The governed tree is the directory holding `svp.yaml` (the root) and everything under it. Changed paths outside the root are ignored and counted in the report as `outside_root`. Globs in `protocol.protected` are relative to the root and cannot reach outside it. Files ignored by git are not part of any change. In the demo the root is `examples/demo-app`, so the tool's own source and the repository's workflows are not governed; the workflows are protected by the `pull_request_target` design in section 13 instead.
 
 ## 7. Authorisation model
 
@@ -186,7 +195,37 @@ A newly added feature's files are judged by the head manifest's entry for it, si
 
 **Path tricks.** A changed entry that is a symbolic link (git mode 120000) inside the governed tree is a violation. Renames are treated as a delete plus an add, so both ends are checked.
 
-## 8. Command-line interface
+## 8. Selective component openness
+
+Because the foundation and features are already separated by declared interfaces, each component can be opened or kept private on its own. The owner's model: a private, proprietary foundation exposing public, versioned interfaces; features individually public (each under its own licence, community patches welcome) or private.
+
+Who may contribute to a component is already expressed by its lock mode and owners (section 7): a public, `unlocked` feature accepts patches from anyone; a public, `approval-required` one from its maintainers. Visibility and licence add *who can see it* and *on what terms*.
+
+**The public surface** is every public component in full, plus the interface paths of every private component. Interface paths are the SDK: they are published even when the component behind them is not.
+
+**Rules enforced by `svp validate`**
+
+| Rule | Meaning |
+|---|---|
+| `openness.interface-self-contained` | A file under a private component's interface paths may import only other interface files of that component, or externals. Otherwise the published SDK would need source that is withheld. |
+| `openness.public-depends-on-private` | A public component may reach a private component only through its interface paths. (The general interface-boundary rule already forbids this for every component; it is reported under this rule when the importer is public, because the consequence is a leak or a broken public build.) |
+| `openness.license-required` | A public component must declare an SPDX licence identifier other than `proprietary`, and contain a `LICENSE` file at its root. |
+| `openness.visibility-change` | Changing a component's `visibility` or `license` is a protocol-owner manifest change. Private to public is additionally flagged with a warning that history may contain private material. |
+
+**`svp export --out <dir>`** writes the public surface to an empty directory:
+
+- all tracked files of public components
+- the interface paths of private components
+- unowned files matching `protocol.public_paths` globs (for example a public README); no other unowned file is exported
+- a rewritten `svp.yaml` with `view: public`, in which each private component keeps only `id`/key, `version`, `visibility`, `license`, `path`, `interfaces` and (for features) `foundation_compatibility`; owners, locks and grants of private components are removed, and private features with no interfaces are dropped entirely
+
+It exports from `HEAD`, refuses if validation fails, refuses a non-empty target, and finishes by re-checking that no exported path belongs to private, non-interface territory. The exported directory is what gets published as the public repository.
+
+**In a `view: public` tree**, `svp validate` works as usual with two differences: private components are treated as withheld, so any change under their paths is a violation `openness.withheld` regardless of actor or grants (interfaces are updated only by a fresh export); and their missing internals are expected, not errors.
+
+**What this demonstrates.** An outside contributor with only the exported tree can add, modify, validate and test a public feature without ever seeing foundation source. In the demo, feature tests construct a small fake of the `FeatureApi` interface themselves, so they run with no foundation present.
+
+## 9. Command-line interface
 
 All commands accept `--root <dir>` (the directory holding `svp.yaml`, default: current directory) and `--json`.
 
@@ -202,6 +241,9 @@ All commands accept `--root <dir>` (the directory holding `svp.yaml`, default: c
 | `svp feature add <id> [--path <dir>]` | Create the directory (default `features/<id>`) and add a manifest entry at version `0.1.0`, unlocked, compatible with the current foundation major. |
 | `svp feature remove <id>` | Refuse if another component depends on it or the directory has uncommitted changes; otherwise delete the directory and the manifest entry. |
 | `svp version bump <id> <major\|minor\|patch>` | Change only that component's version. `project` is accepted as an id. |
+| `svp export --out <dir>` | Write the public surface (section 8). |
+
+`svp feature add` also takes `--visibility` and `--license`; with `--visibility public` it writes the licence identifier into the manifest and a placeholder `LICENSE` file. `svp status` shows each component's visibility and licence.
 
 Commands that edit the manifest preserve comments and ordering, and only change the working tree. The edit is then subject to `svp validate` like any other change.
 
@@ -239,7 +281,7 @@ Commands that edit the manifest preserve comments and ordering, and only change 
 
 `status` is `pass`, `pass-with-unknowns` or `fail`. Exit codes: 0 for pass and pass-with-unknowns, 1 for fail, 2 for usage or configuration errors. `--strict` turns unknowns into a failure. A component whose files changed without a version bump produces a warning, not a violation. *(My call: the proposal does not require a bump per change.)*
 
-## 9. Dependency analysis
+## 10. Dependency analysis
 
 An adapter takes a source file and returns its import specifiers with line numbers, each marked static or unresolvable. The TypeScript/JavaScript adapter handles `.ts .tsx .mts .cts .js .jsx .mjs .cjs` and recognises `import ... from`, bare `import "x"`, `export ... from`, `import type`, `import("literal")` and `require("literal")`. `node_modules` is skipped.
 
@@ -265,20 +307,20 @@ Resolution tries the specifier as written, then with each handled extension, the
 
 The component graph combines declared and detected edges. A cycle is a violation `deps.cycle` listing the components involved.
 
-## 10. Demo application (`examples/demo-app`)
+## 11. Demo application (`examples/demo-app`)
 
 A tiny command-line program: `node core/runtime/main.ts <command> [args]`.
 
 - **Foundation `core`** (`read-only`): a command registry, a loader, a small key-value storage abstraction backed by a git-ignored JSON file, and built-in commands `help` and `features`. `core/interfaces/` publishes the `Feature` and `FeatureApi` types and nothing else.
 - **Registration mechanism:** at start-up the loader lists `features/*/src/index.ts` and dynamically imports each. Every feature default-exports `{ id, register(api) }` and calls `api.command(name, handler)`. The foundation never names a feature in its source. A feature that throws during load or registration is reported on stderr and skipped. This is graceful degradation, not isolation.
-- **Features:** `greeting` (unlocked), `clock` (approval-required, owner `bob`), `notes` (read-only; uses the storage interface).
-- **Fourth feature `quotes`:** not present in the baseline. Compliance tests add it, and the README walks through adding it by hand or with an AI agent.
+- **Features:** `greeting` (unlocked, public, MIT), `clock` (approval-required, owner `bob`, public, Apache-2.0), `notes` (read-only, private, proprietary; uses the storage interface). The foundation is private and proprietary.
+- **Fourth feature `quotes`** (public, MIT): not present in the baseline. Compliance tests add it, and the README walks through adding it by hand or with an AI agent.
 
 The loader's computed dynamic import is deliberately left as a reported `unknown`: it is a real example of something static analysis cannot follow, so the demo's normal status is `pass-with-unknowns`.
 
 Each component has its own tests under its directory, run with `node --test`. The foundation's tests must pass with the `features` directory empty.
 
-## 11. Compliance tests
+## 12. Compliance tests
 
 A Go test package that builds the `svp` binary, copies `examples/demo-app` into a temporary directory, commits it as a baseline git repository, applies a scenario, and asserts on `svp validate --json` (and on Node where the demo must run).
 
@@ -297,11 +339,25 @@ A Go test package that builds the `svp` binary, copies `examples/demo-app` into 
 
 Further scenarios: a valid grant lets the grantee edit `core`; an expired grant does not; editing `svp.yaml` in the same change to unlock `core` does not help; a symbolic link is rejected; an unowned file is rejected.
 
+Openness scenarios:
+
+| Scenario | Assertion |
+|---|---|
+| `svp export` of the baseline | output holds `greeting`, `clock`, `core/interfaces` and the rewritten manifest; no file from `core/runtime` or `notes`; private owners and grants absent from the manifest |
+| Run public feature tests inside the export | `node --test` passes with no foundation source present |
+| `svp validate` inside the export, then add `quotes` there | pass |
+| Edit `core/interfaces` inside the export | fail `openness.withheld` |
+| An interface file imports `core/runtime` | fail `openness.interface-self-contained` |
+| Public `greeting` imports private `notes` internals | fail `openness.public-depends-on-private` |
+| Public feature without a `LICENSE` file, or with `license: proprietary` | fail `openness.license-required` |
+| Non-owner flips `notes` to public | fail `manifest.unauthorized` |
+| Export while validation fails, or into a non-empty directory | refused, exit code 2 |
+
 To keep grant-expiry tests deterministic, `svp` reads the current date from `SVP_NOW` when set.
 
 Unit tests cover the lexer, resolution, manifest classification and cycle detection.
 
-## 12. Continuous integration
+## 13. Continuous integration
 
 Two workflows.
 
@@ -310,7 +366,7 @@ Two workflows.
 
 Making this check *required* is a repository setting (branch protection or a ruleset) that the repository owner applies after publishing. The README gives the steps. Repository administrators remain inside the trust boundary, as section 14 says.
 
-## 13. Left to the builder
+## 14. Left to the builder
 
 - Internal Go package APIs and type names.
 - CLI library (cobra or the standard library) and the YAML, JSON Schema and semver libraries.
