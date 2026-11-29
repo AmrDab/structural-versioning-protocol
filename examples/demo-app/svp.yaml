@@ -58,6 +58,15 @@ features:
     license: proprietary
     interfaces: []
     depends_on: []
+  quotes:
+    version: "0.1.0"
+    path: features/quotes
+    foundation_compatibility: ">=1.0.0 <2.0.0"
+    lock: unlocked
+    visibility: public
+    license: MIT
+    interfaces: []
+    depends_on: []
 
 grants: []
 
