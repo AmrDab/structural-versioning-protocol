@@ -17,6 +17,7 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
+	"golang.org/x/text/unicode/norm"
 	"gopkg.in/yaml.v3"
 
 	"github.com/AmrDab/structural-versioning-protocol/schemas"
@@ -248,7 +249,8 @@ func Parse(data []byte) (*Manifest, error) {
 	comps := m.Components()
 	for i, a := range comps {
 		for _, b := range comps[i+1:] {
-			if Under(a.Path, b.Path) || Under(b.Path, a.Path) {
+			// Compared case-insensitively: on Windows and macOS "Core" and "core" are one directory.
+			if Under(Fold(a.Path), Fold(b.Path)) || Under(Fold(b.Path), Fold(a.Path)) {
 				return nil, fmt.Errorf("components %q (%s) and %q (%s) have overlapping paths", a.ID, a.Path, b.ID, b.Path)
 			}
 		}
@@ -370,7 +372,18 @@ func NormalizePath(p string) (string, error) {
 	if c == "." || c == "" {
 		return "", errors.New("must not be the root itself")
 	}
+	for _, seg := range strings.Split(c, "/") {
+		if strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ") {
+			return "", errors.New("path segments must not end with a dot or a space")
+		}
+	}
 	return c, nil
+}
+
+// Fold maps a path to the form used to detect names that collide on case-insensitive or
+// Unicode-normalising filesystems.
+func Fold(p string) string {
+	return strings.ToLower(norm.NFC.String(p))
 }
 
 // Under reports whether p is dir or inside dir.

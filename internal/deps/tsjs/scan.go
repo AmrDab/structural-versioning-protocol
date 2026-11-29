@@ -27,7 +27,8 @@ func Handles(path string) bool {
 type Import struct {
 	Spec     string // the module specifier; empty when Computed
 	Line     int    // 1-based
-	Computed bool   // import() or require() whose argument is not a string literal
+	Computed bool   // the target cannot be determined statically
+	Note     string // why, when Computed
 }
 
 type kind int
@@ -35,8 +36,15 @@ type kind int
 const (
 	ident kind = iota
 	str
+	num
 	punct
+	suspect // a region the lexer skipped that mentions import or require
 )
+
+// mentionsLoading reports whether skipped text could hide a module reference.
+func mentionsLoading(text string) bool {
+	return strings.Contains(text, "import") || strings.Contains(text, "require")
+}
 
 type token struct {
 	kind kind
@@ -56,7 +64,7 @@ func regexAllowed(prev *token) bool {
 		return true
 	}
 	switch prev.kind {
-	case str:
+	case str, num:
 		return false
 	case ident:
 		switch prev.text {
@@ -152,14 +160,23 @@ func lex(src []byte) []token {
 				b.WriteByte(src[i])
 				i++
 			}
+			closed := i < n && src[i] == c
 			i++
 			push(str, b.String(), start)
+			if !closed && mentionsLoading(b.String()) {
+				// Probably not a string at all (an apostrophe in JSX text, for example).
+				push(suspect, "text the lexer could not classify", start)
+			}
 		case c == '`':
-			start := line
+			start, from := line, i
 			i = skipTemplate(i + 1)
 			// A template literal is never a usable specifier; record it as punctuation.
 			push(punct, "`", start)
+			if text := string(src[from:min(i, n)]); strings.Contains(text, "${") && mentionsLoading(text) {
+				push(suspect, "code inside a template literal", start)
+			}
 		case c == '/' && regexAllowed(last):
+			from := i
 			i++
 			inClass := false
 			for i < n && src[i] != '\n' {
@@ -178,6 +195,17 @@ func lex(src []byte) []token {
 			}
 			i++
 			push(punct, "/re/", line)
+			if mentionsLoading(string(src[from:min(i, n)])) {
+				// Division and regular expressions are ambiguous without a parser.
+				push(suspect, "a regular expression or division the lexer could not classify", line)
+			}
+		case c >= '0' && c <= '9':
+			j := i
+			for j < n && (isIdentPart(src[j]) || src[j] == '.') {
+				j++
+			}
+			push(num, string(src[i:j]), line)
+			i = j
 		case isIdentStart(c):
 			j := i
 			for j < n && isIdentPart(src[j]) {
@@ -211,7 +239,7 @@ func Scan(src []byte) []Import {
 			if t.kind == ident && t.text == "from" && at(i+1).kind == str {
 				return at(i + 1).text, true
 			}
-			if t.kind == ident || (t.kind == punct && strings.Contains("{},*", t.text)) {
+			if t.kind == ident || t.kind == str || (t.kind == punct && strings.Contains("{},*", t.text)) {
 				continue
 			}
 			return "", false
@@ -224,14 +252,23 @@ func Scan(src []byte) []Import {
 			out = append(out, Import{Spec: at(i + 1).text, Line: line})
 			return
 		}
-		out = append(out, Import{Line: line, Computed: true})
+		out = append(out, Import{Line: line, Computed: true, Note: "dynamic import or require with a computed path"})
 	}
 	for i, t := range toks {
-		if t.kind != ident || is(i-1, punct, ".") {
+		if t.kind == suspect {
+			out = append(out, Import{Line: t.line, Computed: true, Note: t.text + " mentions import or require"})
 			continue
 		}
+		if t.kind != ident {
+			continue
+		}
+		// A property access such as obj.import is not a module reference; a spread (...) is not a property access.
+		property := is(i-1, punct, ".") && !is(i-2, punct, ".")
 		switch t.text {
 		case "import":
+			if property {
+				continue
+			}
 			next := at(i + 1)
 			switch {
 			case next.kind == str:
@@ -246,6 +283,9 @@ func Scan(src []byte) []Import {
 				}
 			}
 		case "export":
+			if property {
+				continue
+			}
 			j := i + 1
 			if is(j, ident, "type") {
 				j++
@@ -256,9 +296,15 @@ func Scan(src []byte) []Import {
 				}
 			}
 		case "require":
-			if is(i+1, punct, "(") && !is(i-1, ident, "function") {
-				call(i+1, t.line)
+			switch {
+			case is(i-1, ident, "function"):
+			case is(i+1, punct, "("):
+				call(i+1, t.line) // module.require("x") counts too
+			default:
+				out = append(out, Import{Line: t.line, Computed: true, Note: "require is used as a value, so what it loads cannot be followed"})
 			}
+		case "createRequire":
+			out = append(out, Import{Line: t.line, Computed: true, Note: "createRequire builds a loader whose calls cannot be followed"})
 		}
 	}
 	return out

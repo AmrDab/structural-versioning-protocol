@@ -218,3 +218,41 @@ func TestS20_UncertaintyIsReported(t *testing.T) {
 		t.Errorf("--strict must fail on unknowns, got %q exit %d", r.Status, code)
 	}
 }
+
+// Import forms that once slipped past the analyzer must be a violation or an explicit unknown.
+func TestS20_EvasiveImportsAreNeverSilent(t *testing.T) {
+	target := `"../../../core/runtime/registry.ts"`
+	violations := map[string]string{
+		"division before import": "const half = 1 / 2; import { Registry } from " + target + "; void Registry; void half;\n",
+		"string-named binding":   "import { \"Registry\" as R } from " + target + "; void R;\n",
+		"module.require":         "const r = module.require(" + target + "); void r;\n",
+		"spread require":         "const o = { ...require(" + target + ") }; void o;\n",
+	}
+	for name, code := range violations {
+		t.Run(name, func(t *testing.T) {
+			d := newDemo(t)
+			d.write("features/greeting/src/extra.ts", code)
+			r, _ := d.validate()
+			failsWith(t, r, "openness.public-depends-on-private")
+		})
+	}
+	unknowns := map[string]string{
+		"createRequire":   "import { createRequire } from \"node:module\";\nconst r = createRequire(import.meta.url)(" + target + "); void r;\n",
+		"aliased require": "const load = require; load(" + target + ");\n",
+		"percent escapes": "import \"./%2e%2e/%2e%2e/%2e%2e/core/runtime/registry.ts\";\n",
+	}
+	for name, code := range unknowns {
+		t.Run(name, func(t *testing.T) {
+			d := newDemo(t)
+			d.write("features/greeting/src/extra.ts", code)
+			r, _ := d.validate("--strict")
+			found := false
+			for _, u := range r.Unknowns {
+				found = found || u.Path == "features/greeting/src/extra.ts"
+			}
+			if !found || r.Status != "fail" {
+				t.Errorf("expected an unknown for extra.ts that fails under --strict, got %q %+v", r.Status, r.Unknowns)
+			}
+		})
+	}
+}

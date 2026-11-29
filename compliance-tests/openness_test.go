@@ -45,7 +45,6 @@ func TestOpen_ExportContainsOnlyThePublicSurface(t *testing.T) {
 	pub := newDemo(t).export()
 	want := []string{
 		".gitignore",
-		"README.md",
 		"core/interfaces/feature.ts",
 		"features/clock/LICENSE",
 		"features/clock/src/index.ts",

@@ -59,7 +59,9 @@ export const from = "./notanimport";
 export function require2() {}
 const from2 = from;
 `
-	want := "./real@8"
+	// The template with code in ${} and the regex that mentions require are reported as
+	// uncertain rather than trusted; a method call named require is treated as a require.
+	want := "?@6 ?@7 ./real@8 ./method@10"
 	if got := show(Scan([]byte(src))); got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
@@ -85,6 +87,32 @@ func TestHandles(t *testing.T) {
 	for p, want := range map[string]bool{"a.ts": true, "a.d.ts": true, "a.mjs": true, "a.py": false, "README.md": false, "ats": false} {
 		if Handles(p) != want {
 			t.Errorf("Handles(%q) != %v", p, want)
+		}
+	}
+}
+
+// Regression tests for forms that once slipped through without a violation or an unknown.
+func TestScanEvasions(t *testing.T) {
+	cases := map[string]string{
+		`const half = 1 / 2; import { R } from "./a";`:     "./a@1",
+		`const x = 0x10 / 2 / 3; import { R } from "./a";`: "./a@1",
+		`let i = 0; i++ / 2; import { R } from "./a";`:     "?@1",
+		`import { "Registry" as R } from "./a";`:           "./a@1",
+		`export { "a" as b } from "./a";`:                  "./a@1",
+		`const r = module.require("./a");`:                 "./a@1",
+		`const o = { ...require("./a") };`:                 "./a@1",
+		`const o = [...await import("./a")];`:              "./a@1",
+		`const load = require; load("./a");`:               "?@1",
+		`import { createRequire } from "node:module";`:     "node:module@1 ?@1",
+		`const r = createRequire(import.meta.url)("./a");`: "?@1",
+		"const s = `${await import(\"./a\")}`;":            "?@1",
+		"const s = `plain text mentioning import`;":        "",
+		`const jsx = <b>don't</b>; import x from "./a";`:   "?@1",
+		`const s = "it's fine"; import x from "./a";`:      "./a@1",
+	}
+	for src, want := range cases {
+		if got := show(Scan([]byte(src))); got != want {
+			t.Errorf("%s\n  got  %q\n  want %q", src, got, want)
 		}
 	}
 }

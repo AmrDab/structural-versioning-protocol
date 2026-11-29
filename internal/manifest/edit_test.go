@@ -186,6 +186,8 @@ features:
     lock: read-only
     owners: [carol]
     interfaces: [features/sdk/api]
+    # trailing-secret: written after a private block
+# trailing-secret: and after the features block
 grants:
   - {component: core, to: dave, expires: "2026-12-31", reason: "x"}
   - {component: open, to: dave, expires: "2026-12-31", reason: "y"}
@@ -214,10 +216,7 @@ grants:
 	if len(m.Grants) != 1 || m.Grants[0].Component != "open" {
 		t.Errorf("grants: %+v", m.Grants)
 	}
-	if !strings.Contains(string(out), "public-note") {
-		t.Errorf("comments on public components should survive:\n%s", out)
-	}
-	for _, leak := range []string{"carol", "hidden", "read-only", "secret-plan"} {
+	for _, leak := range []string{"carol", "hidden", "read-only", "secret-plan", "public-note", "trailing-secret", "#"} {
 		if strings.Contains(string(out), leak) {
 			t.Errorf("public manifest still mentions %q:\n%s", leak, out)
 		}

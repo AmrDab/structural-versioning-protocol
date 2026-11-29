@@ -64,12 +64,18 @@ func lockMessage(c *manifest.Component, actor string) string {
 func Check(in Input) Result {
 	var res Result
 	head := in.Head
-	if in.Policy == nil || in.Base == nil {
+	if in.Policy == nil {
 		res.Warnings = append(res.Warnings, "no svp.yaml at the base; change checks were skipped (first adoption)")
 		res.Changed = changedComponents(in.Changes, head, nil)
 		return res
 	}
 	pol := in.Policy
+	if in.Base == nil {
+		// The branch started before the manifest existed. The policy still applies in full:
+		// the manifest edit is measured against the policy manifest instead.
+		in.Base = pol
+		res.Warnings = append(res.Warnings, "the branch started before svp.yaml existed; its manifest is compared with the base branch's")
+	}
 	protoOwner := pol.IsProtocolOwner(in.Actor)
 	add := func(rule, component, path, msg string) {
 		res.Violations = append(res.Violations, report.Violation{Rule: rule, Component: component, Path: path, Message: msg})
@@ -154,6 +160,14 @@ func Check(in Input) Result {
 			add("paths.symlink", "", ch.Path, "symbolic links are not allowed inside the governed tree")
 			continue
 		}
+		if ch.Gitlink {
+			add("paths.gitlink", "", ch.Path, "submodules are not allowed inside the governed tree: their contents cannot be judged")
+			continue
+		}
+		if c := caseShadow(ch.Path, pol, head); c != nil {
+			add("paths.case-collision", c.ID, ch.Path, fmt.Sprintf("this path differs from component %q (%s) only by letter case or Unicode form; on some systems it is the same directory", c.ID, c.Path))
+			continue
+		}
 		if ch.Path == manifest.FileName {
 			continue
 		}
@@ -201,6 +215,16 @@ func Check(in Input) Result {
 		}
 	}
 
+	folded := map[string]string{}
+	for _, f := range in.HeadFiles {
+		k := manifest.Fold(f)
+		if other, ok := folded[k]; ok && other != f {
+			add("paths.case-collision", "", f, fmt.Sprintf("collides with %s on case-insensitive or Unicode-normalising filesystems", other))
+			continue
+		}
+		folded[k] = f
+	}
+
 	// 3. Notes.
 	res.Changed = changedComponents(in.Changes, head, pol)
 	for _, id := range res.Changed {
@@ -210,6 +234,20 @@ func Check(in Input) Result {
 		}
 	}
 	return res
+}
+
+// caseShadow finds a component whose directory the path would land in on a case-insensitive
+// filesystem although the names differ byte for byte.
+func caseShadow(p string, manifests ...*manifest.Manifest) *manifest.Component {
+	fp := manifest.Fold(p)
+	for _, m := range manifests {
+		for _, c := range m.Components() {
+			if !manifest.Under(p, c.Path) && manifest.Under(fp, manifest.Fold(c.Path)) {
+				return c
+			}
+		}
+	}
+	return nil
 }
 
 func matches(globs []string, path string) bool {

@@ -108,7 +108,7 @@ func initCmd() *cobra.Command {
 
 func validateCmd() *cobra.Command {
 	var base, actor string
-	var strict bool
+	var strict, firstAdoption bool
 	cmd := &cobra.Command{
 		Use:   "validate",
 		Short: "Run every structural check and print a report",
@@ -120,7 +120,7 @@ func validateCmd() *cobra.Command {
 			if actor == "" {
 				actor = os.Getenv("SVP_ACTOR")
 			}
-			rep, err := validate.Run(validate.Options{Root: rootDir, Base: base, Actor: actor, Strict: strict})
+			rep, err := validate.Run(validate.Options{Root: rootDir, Base: base, Actor: actor, Strict: strict, FirstAdoption: firstAdoption})
 			if err != nil {
 				return err
 			}
@@ -134,6 +134,7 @@ func validateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&base, "base", "", "git ref of the protected branch to judge against")
 	cmd.Flags().StringVar(&actor, "actor", "", "identity making the change (default $SVP_ACTOR)")
 	cmd.Flags().BoolVar(&strict, "strict", false, "treat unknowns as failures")
+	cmd.Flags().BoolVar(&firstAdoption, "first-adoption", false, "allow --base to have no svp.yaml yet (change checks are then skipped)")
 	return cmd
 }
 

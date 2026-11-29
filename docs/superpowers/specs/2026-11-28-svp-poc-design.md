@@ -373,3 +373,21 @@ Making this check *required* is a repository setting (branch protection or a rul
 - Exact wording of messages, and the text report layout.
 - The demo commands' output and the `quotes` feature's content.
 - Rule identifiers beyond those named in this document, following the `area.name` pattern.
+
+## 15. Changes after independent security review (2026-11-28)
+
+An adversarial review of the first build found eight ways to obtain a pass that the design forbids. All were fixed and each has a regression test. Where they change the design above, this section wins.
+
+| Finding | Resolution |
+|---|---|
+| A branch cut from a commit older than the manifest skipped every change check | Checks are skipped only when the policy ref itself has no manifest; otherwise the manifest edit is measured against the policy manifest |
+| A base ref without a manifest silently disabled change checks | With `--base` this is now an error (exit 2) unless `--first-adoption` is passed |
+| Replacing the governed root with a symbolic link made the policy vanish | A root reached through a link or junction inside the repository is refused |
+| Division after a number was lexed as a regular expression and swallowed an import | Numbers are lexed as values; any skipped region that mentions `import` or `require` is reported as unknown |
+| Import forms missed: string-named bindings, `module.require`, spread `require`, `createRequire`, aliased `require`, percent-escaped specifiers | The first three are now resolved normally; the rest are reported as unknown |
+| Tracked `node_modules` inside a component was never analysed | Reported as unknown per component; `.vue`, `.svelte`, `.astro`, `.coffee`, `.wasm`, `.node` added to the languages without an analyzer |
+| A component path differing only by letter case took over locked files on case-insensitive systems | Overlap is checked after case folding and Unicode normalisation; such changed paths are `paths.case-collision` |
+| Submodule entries were accepted and never analysed | `paths.gitlink` |
+| Comments written after a private block reached the exported manifest | Export removes every comment |
+
+Also decided during the build: manifest edits preserve formatting (a version bump changes exactly one line); `svp export` refuses a dirty working tree; the demo's README is not in `public_paths` because it names the private feature.

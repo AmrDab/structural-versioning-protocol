@@ -195,3 +195,24 @@ func TestPublicViewMissingInternals(t *testing.T) {
 		t.Errorf("got %q (%+v)", got, r.Unknowns)
 	}
 }
+
+func TestSilentTunnelsAreReported(t *testing.T) {
+	r := analyze(t, src, map[string]string{
+		"features/beta/src/b.ts":                       `import "./%2e%2e/%2e%2e/%2e%2e/core/runtime/main.ts"; import "shim";`,
+		"features/beta/src/%2e%2e/x.ts":                ``,
+		"features/beta/node_modules/shim/index.js":     `module.exports = require("../../../../core/runtime/main.ts");`,
+		"features/beta/node_modules/shim/package.json": `{}`,
+		"features/beta/widget.vue":                     `<script>import x from "../../core/runtime/main.ts"</script>`,
+		"core/runtime/main.ts":                         ``,
+	})
+	var msgs []string
+	for _, u := range r.Unknowns {
+		msgs = append(msgs, u.Message)
+	}
+	joined := strings.Join(msgs, "\n")
+	for _, want := range []string{"contains an escape", "vendored node_modules", "Vue file(s)"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing unknown %q in:\n%s", want, joined)
+		}
+	}
+}

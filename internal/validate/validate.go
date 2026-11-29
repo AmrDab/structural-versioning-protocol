@@ -23,6 +23,9 @@ type Options struct {
 	Actor  string
 	Strict bool
 	Now    time.Time
+	// FirstAdoption allows --base to point at a ref that has no manifest yet. Without it
+	// that is an error, because a missing policy would otherwise mean "nothing is checked".
+	FirstAdoption bool
 }
 
 // Now returns the current time, or the day in SVP_NOW (YYYY-MM-DD) when set, for reproducible runs.
@@ -132,8 +135,13 @@ func Run(o Options) (*report.Report, error) {
 		if in.Policy, err = manifestAt(repo, policyRef, o.Base); err != nil {
 			return nil, err
 		}
+		if o.Base != "" && in.Policy == nil && !o.FirstAdoption {
+			return nil, fmt.Errorf("%s has no %s under this root, so there is no policy to judge by; "+
+				"if SVP is being adopted in this change, pass --first-adoption", o.Base, manifest.FileName)
+		}
 		if in.Base, err = manifestAt(repo, baseRef, "the merge base"); err != nil {
-			return nil, err
+			// A broken manifest at the merge base must not disable the policy at the tip.
+			in.Base = nil
 		}
 		if in.BaseFiles, err = repo.FilesAt(baseRef); err != nil {
 			return nil, err

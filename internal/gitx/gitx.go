@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -16,6 +17,7 @@ type Change struct {
 	Path    string
 	Status  byte // 'A', 'M' or 'D'
 	Symlink bool
+	Gitlink bool // a submodule entry: code that lives in another repository
 }
 
 // Repo is a git repository seen from a governed root, which may be a subdirectory.
@@ -40,7 +42,36 @@ func Open(root string) (*Repo, error) {
 	if len(lines) > 1 {
 		r.Prefix = strings.TrimSpace(lines[1])
 	}
+	// git reports the prefix after resolving links. If the root is reached through a link
+	// inside the repository, the tree being judged is not the one the path names, and the
+	// policy for that path would silently not apply.
+	if lex, ok := lexicalPrefix(abs); ok && !strings.EqualFold(strings.Trim(lex, "/"), strings.Trim(r.Prefix, "/")) {
+		return nil, fmt.Errorf("%s is reached through a symbolic link or junction inside the repository (git sees it as %q); refusing to validate a redirected root", root, strings.Trim(r.Prefix, "/"))
+	}
 	return r, nil
+}
+
+// lexicalPrefix finds the repository top by walking up from abs without resolving links,
+// and returns abs relative to it.
+func lexicalPrefix(abs string) (string, bool) {
+	dir := abs
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			rel, err := filepath.Rel(dir, abs)
+			if err != nil {
+				return "", false
+			}
+			if rel == "." {
+				rel = ""
+			}
+			return filepath.ToSlash(rel), true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", false
+		}
+		dir = parent
+	}
 }
 
 func run(dir string, args ...string) ([]byte, error) {
@@ -111,7 +142,9 @@ func (r *Repo) parseRaw(out []byte) ([]Change, int) {
 		if status != 'A' && status != 'D' {
 			status = 'M'
 		}
-		changes = append(changes, Change{Path: p, Status: status, Symlink: meta[0] == "120000" || meta[1] == "120000"})
+		changes = append(changes, Change{Path: p, Status: status,
+			Symlink: meta[0] == "120000" || meta[1] == "120000",
+			Gitlink: meta[0] == "160000" || meta[1] == "160000"})
 	}
 	return changes, outside
 }

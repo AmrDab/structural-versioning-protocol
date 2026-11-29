@@ -8,7 +8,7 @@ project:
 protocol:
   owners: [alice]
   protected: ["README.md", "package.json"]
-  public_paths: ["README.md", "package.json", ".gitignore"]
+  public_paths: ["package.json", ".gitignore"]
 
 # The plate: runs on its own, private and proprietary, read-only without a grant.
 foundation:

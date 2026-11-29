@@ -365,6 +365,10 @@ func PublicView(data []byte) ([]byte, error) {
 		}
 		return nil
 	}
+	// Comments are removed everywhere, not only next to private components: the YAML library
+	// attaches a comment to the node that follows it, so one written after a private block
+	// would otherwise travel with its public neighbour.
+	uncomment(doc)
 	strip := func(n *yaml.Node, keep ...string) {
 		uncomment(n)
 		allowed := map[string]bool{}

@@ -242,6 +242,21 @@ func TestPublicViewWithheld(t *testing.T) {
 	expect(t, Check(in), "openness.withheld")
 }
 
+func TestGitlinkAndCaseCollision(t *testing.T) {
+	expect(t, check(t, tc{changes: []gitx.Change{{Path: "features/greeting/vendor", Status: 'A', Gitlink: true}}}), "paths.gitlink")
+	// "Core/..." is unowned byte for byte, but lands inside the locked foundation on Windows and macOS.
+	expect(t, check(t, tc{actor: "alice", changes: []gitx.Change{{Path: "Core/runtime/main.ts", Status: 'A'}}}), "paths.case-collision")
+	expect(t, check(t, tc{headFiles: []string{"features/greeting/a.ts", "features/greeting/A.ts"}}), "paths.case-collision")
+}
+
+// A branch cut from a commit older than the manifest is still judged by the policy.
+func TestBranchOlderThanManifest(t *testing.T) {
+	takeover := edit(t, "owners: [alice]\n  protected", "owners: [mallory]\n  protected")
+	r := Check(Input{Policy: parse(t, src), Base: nil, Head: parse(t, takeover), Actor: "mallory", Now: now,
+		Changes: append(mod("core/runtime/main.ts"), gitx.Change{Path: "svp.yaml", Status: 'A'})})
+	expect(t, r, "manifest.unauthorized,lock.read-only")
+}
+
 func TestFirstAdoptionAndVersionWarning(t *testing.T) {
 	r := Check(Input{Head: parse(t, src), Changes: mod("core/a.ts"), Now: now})
 	if len(r.Violations) != 0 || len(r.Warnings) != 1 {

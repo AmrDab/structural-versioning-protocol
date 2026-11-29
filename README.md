@@ -98,7 +98,7 @@ Each component is opened or kept private on its own. In the demo the foundation 
 svp export --out ../demo-public
 ```
 
-The export holds every public component, the *published interfaces* of private ones, and a manifest rewritten as a public view. Foundation source, private features, their owners, locks, grants and comments are not in it.
+The export holds every public component, the *published interfaces* of private ones, and a manifest rewritten as a public view. Foundation source, private features, their owners, locks and grants are not in it, and all manifest comments are removed.
 
 ```
 cd ../demo-public
@@ -142,6 +142,8 @@ Every command accepts `--root <dir>` and `--json`. Exit codes: `0` pass, `1` vio
 
 [`.github/workflows/svp-validate.yml`](.github/workflows/svp-validate.yml) runs on `pull_request_target`, builds `svp` from the base branch, checks out the pull request as data, and validates it against the base branch's policy with the pull request author as the actor. A pull request therefore cannot change the workflow, the tool or the rules that judge it.
 
+If the base branch has no `svp.yaml` yet, validation stops with an error rather than passing; the one pull request that adopts SVP is validated with `--first-adoption`.
+
 To make it binding, mark the `SVP / validate` check as required in the repository's branch protection or ruleset. Until that is done the check is advisory.
 
 ## What is checked
@@ -150,7 +152,7 @@ See [SPECIFICATION.md](SPECIFICATION.md) for the rules and their identifiers. In
 
 - **Locks and ownership:** who may modify each component's files
 - **Manifest changes:** version bumps, feature addition and removal, and everything else (protocol owners only)
-- **Paths:** protected paths, unowned paths, symbolic links
+- **Paths:** protected paths, unowned paths, symbolic links, submodules, names that collide by letter case
 - **Dependencies** (TypeScript and JavaScript): interface boundaries, undeclared dependencies, foundation independence, cycles
 - **Compatibility:** each feature's supported foundation range
 - **Openness:** the rules in walkthrough 3
@@ -158,7 +160,8 @@ See [SPECIFICATION.md](SPECIFICATION.md) for the rules and their identifiers. In
 ## Known limits
 
 - TypeScript/JavaScript only. Files in other programming languages are reported as unknown, never passed silently.
-- Imports are found by a lexer, not a full parser. TypeScript path aliases are treated as external packages.
+- Imports are found by a lexer, not a full parser. Whatever it cannot classify is reported as an unknown, so a dependency can be hidden behind an unknown but not behind a pass. Use `--strict` in CI when that matters.
+- TypeScript path aliases and bare package names are treated as external packages and are not judged.
 - The `permissions` and `resources` manifest blocks are accepted and not enforced.
 - No `svp.lock`, sandboxing, runtime isolation or agent-facing API yet.
 - Shared resources (a database, the network) let components affect each other in ways no static check sees.

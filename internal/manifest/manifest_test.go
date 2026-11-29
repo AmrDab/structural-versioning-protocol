@@ -119,6 +119,8 @@ func TestParseRejects(t *testing.T) {
 		"foundation depends":   {"depends_on: []", "depends_on: [greeting]"},
 		"backslash path":       {"path: features/clock", `path: features\clock`},
 		"reserved id":          {"  clock:", "  project:"},
+		"case-variant overlap": {"path: features/clock", "path: Core/shadow"},
+		"trailing dot":         {"path: features/clock", "path: features/clock."},
 		"foundation id reused": {"  clock:", "  core:"},
 	}
 	for name, c := range cases {

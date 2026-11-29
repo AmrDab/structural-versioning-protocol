@@ -33,6 +33,8 @@ var unsupported = map[string]string{
 	".py": "Python", ".go": "Go", ".rs": "Rust", ".java": "Java", ".kt": "Kotlin", ".c": "C", ".h": "C/C++",
 	".cc": "C++", ".cpp": "C++", ".hpp": "C++", ".cs": "C#", ".rb": "Ruby", ".php": "PHP", ".swift": "Swift",
 	".scala": "Scala", ".sh": "shell", ".ps1": "PowerShell", ".lua": "Lua", ".dart": "Dart", ".ex": "Elixir",
+	".vue": "Vue", ".svelte": "Svelte", ".astro": "Astro", ".coffee": "CoffeeScript", ".wasm": "WebAssembly",
+	".node": "native addon",
 }
 
 // jsToTs lets `./x.js` find `./x.ts`, the convention TypeScript projects use for ES modules.
@@ -92,7 +94,16 @@ func Analyze(m *manifest.Manifest, files []string, read func(string) ([]byte, er
 
 	for _, f := range files {
 		from := m.Owner(f)
-		if from == nil || strings.Contains("/"+f, "/node_modules/") {
+		if from == nil {
+			continue
+		}
+		if strings.Contains("/"+f, "/node_modules/") {
+			// Vendored packages are not analysed, so a tracked one could tunnel to anything.
+			k := langKey{from.ID, "vendored node_modules"}
+			if langCount[k] == 0 {
+				langFirst[k] = f
+			}
+			langCount[k]++
 			continue
 		}
 		if lang, ok := unsupported[path.Ext(f)]; ok {
@@ -114,11 +125,21 @@ func Analyze(m *manifest.Manifest, files []string, read func(string) ([]byte, er
 		fromInterface := m.IsInterface(from, f)
 		for _, imp := range tsjs.Scan(src) {
 			if imp.Computed {
+				note := imp.Note
+				if note == "" {
+					note = "dynamic import or require with a computed path"
+				}
 				res.Unknowns = append(res.Unknowns, report.Unknown{Component: from.ID, Path: f, Line: imp.Line,
-					Message: "dynamic import or require with a computed path; its target cannot be checked"})
+					Message: note + "; its target cannot be checked"})
 				continue
 			}
 			spec := imp.Spec
+			if strings.ContainsAny(spec, "%\\") {
+				// Node decodes percent-escapes in specifiers, so the file on disk is not what loads.
+				res.Unknowns = append(res.Unknowns, report.Unknown{Component: from.ID, Path: f, Line: imp.Line,
+					Message: fmt.Sprintf("import %q contains an escape or backslash; its target cannot be checked", spec)})
+				continue
+			}
 			if strings.HasPrefix(spec, "/") {
 				res.Unknowns = append(res.Unknowns, report.Unknown{Component: from.ID, Path: f, Line: imp.Line,
 					Message: fmt.Sprintf("absolute import %q cannot be checked", spec)})

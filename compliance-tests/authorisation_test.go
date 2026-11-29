@@ -1,7 +1,10 @@
 package compliance
 
 import (
+	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -131,5 +134,104 @@ func TestAuth_FeatureRemoveGuards(t *testing.T) {
 	}
 	if !d.exists("features/greeting/src/index.ts") {
 		t.Errorf("the feature was deleted anyway")
+	}
+}
+
+// A branch cut from a commit older than the manifest must not escape the policy.
+func TestAuth_BranchOlderThanManifestIsStillJudged(t *testing.T) {
+	d := &demo{t: t, dir: t.TempDir(), now: "2026-11-28"}
+	d.write("NOTES.txt", "before SVP\n")
+	d.git("init", "-q", "-b", "main")
+	d.git("config", "core.autocrlf", "false")
+	d.git("config", "user.name", "tester")
+	d.git("config", "user.email", "tester@example.com")
+	d.commit("history before the manifest")
+	old := d.git("rev-parse", "HEAD")
+	copyTree(t, filepath.Join("..", "examples", "demo-app"), d.dir)
+	d.commit("adopt SVP")
+
+	d.git("checkout", "-q", "-b", "pr/from-the-past", old)
+	d.git("checkout", "main", "--", ".")
+	d.appendTo("core/runtime/main.ts", "\n// sneaky\n")
+	d.replace("svp.yaml", "protocol:\n  owners: [alice]", "protocol:\n  owners: [mallory]")
+	d.commit("replay the tree with changes")
+	r, _ := d.validate("--base", "main", "--actor", "mallory")
+	failsWith(t, r, "lock.read-only", "manifest.unauthorized")
+}
+
+// A base with no manifest is an error unless CI says this is the adopting change.
+func TestAuth_MissingBasePolicyIsAnError(t *testing.T) {
+	d := &demo{t: t, dir: t.TempDir(), now: "2026-11-28"}
+	d.write("NOTES.txt", "before SVP\n")
+	d.git("init", "-q", "-b", "main")
+	d.git("config", "core.autocrlf", "false")
+	d.git("config", "user.name", "tester")
+	d.git("config", "user.email", "tester@example.com")
+	d.commit("no manifest yet")
+	d.git("checkout", "-q", "-b", "pr/adopt")
+	copyTree(t, filepath.Join("..", "examples", "demo-app"), d.dir)
+	d.commit("adopt SVP")
+	if _, errOut, code := d.svp("validate", "--base", "main"); code != 2 || !strings.Contains(errOut, "first-adoption") {
+		t.Errorf("a base without a manifest must exit 2 and mention --first-adoption, got %d: %s", code, errOut)
+	}
+	r, _ := d.validate("--base", "main", "--first-adoption")
+	notFail(t, r)
+}
+
+// Redirecting the governed root through a link must not make the policy disappear.
+func TestAuth_RedirectedRootIsRefused(t *testing.T) {
+	outer := &demo{t: t, dir: t.TempDir(), now: "2026-11-28"}
+	copyTree(t, filepath.Join("..", "examples", "demo-app"), filepath.Join(outer.dir, "app"))
+	outer.initRepo()
+	if err := os.Rename(filepath.Join(outer.dir, "app"), filepath.Join(outer.dir, "real")); err != nil {
+		t.Fatal(err)
+	}
+	outer.appendTo("real/core/runtime/main.ts", "\n// sneaky\n")
+	outer.commit("move the app")
+	if err := os.Symlink("real", filepath.Join(outer.dir, "app")); err != nil {
+		// Without the symlink privilege on Windows, a directory junction redirects the same way.
+		if runtime.GOOS != "windows" {
+			t.Skipf("cannot create a symbolic link on this system: %v", err)
+		}
+		mk := exec.Command("cmd", "/c", "mklink", "/J", "app", "real")
+		mk.Dir = outer.dir
+		if out, err := mk.CombinedOutput(); err != nil {
+			t.Skipf("cannot create a link or junction on this system: %v %s", err, out)
+		}
+	}
+	_, errOut, code := outer.svp("validate", "--root", "app", "--base", "HEAD~1", "--actor", "mallory")
+	if code != 2 || !strings.Contains(errOut, "symbolic link") {
+		t.Errorf("a redirected root must be refused with exit 2, got %d: %s", code, errOut)
+	}
+}
+
+func TestAuth_SubmoduleRejected(t *testing.T) {
+	d := newDemo(t)
+	d.git("checkout", "-q", "-b", "pr/submodule")
+	d.git("update-index", "--add", "--cacheinfo", "160000,"+d.git("rev-parse", "HEAD")+",features/greeting/vendor")
+	d.git("commit", "-q", "-m", "add a submodule entry")
+	out, _, code := d.svp("validate", "--json", "--base", "main")
+	if code != 1 || !strings.Contains(out, "paths.gitlink") {
+		t.Errorf("a submodule entry must be rejected, exit %d:\n%s", code, out)
+	}
+}
+
+// A component path that differs from a locked one only by case must not take it over.
+func TestAuth_CaseVariantPathRejected(t *testing.T) {
+	d := newDemo(t)
+	d.git("checkout", "-q", "-b", "pr/shadow")
+	d.replace("svp.yaml", "grants: []", "  shadow:\n    version: \"0.1.0\"\n    path: Core\n\ngrants: []")
+	d.commit("register a feature at Core")
+	r, _ := d.validate("--base", "main")
+	failsWith(t, r, "manifest.invalid")
+
+	d = newDemo(t)
+	d.git("checkout", "-q", "-b", "pr/shadow-file")
+	blob := d.git("hash-object", "-w", "core/runtime/main.ts")
+	d.git("update-index", "--add", "--cacheinfo", "100644,"+blob+",Core/runtime/extra.ts")
+	d.git("commit", "-q", "-m", "add a file under Core/")
+	out, _, code := d.svp("validate", "--json", "--base", "main", "--actor", "alice")
+	if code != 1 || !strings.Contains(out, "paths.case-collision") {
+		t.Errorf("a case-variant path must be rejected, exit %d:\n%s", code, out)
 	}
 }

@@ -43,7 +43,11 @@ Locks, owners, grants and policy switches MUST be read from the policy manifest,
 
 The manifest *edit* is the difference between the base manifest and the head manifest. Using the merge base means a branch that is merely behind is not blamed for what was merged since.
 
-When no manifest exists at the base (first adoption), change checks are skipped and a warning is reported.
+A missing policy MUST NOT silently mean "nothing is checked":
+
+- When validation is given a base ref and that ref has no manifest, it is a configuration error, unless the caller states explicitly that this change adopts SVP (`--first-adoption`). Change checks are then skipped with a warning.
+- When the policy manifest exists but the merge base predates it, the policy applies in full and the manifest edit is measured against the policy manifest.
+- The governed root MUST NOT be reached through a symbolic link or junction inside the repository. An implementation MUST refuse to validate such a root, because the policy for the named path would not apply to the tree actually read.
 
 ## 5. Change checks
 
@@ -81,6 +85,10 @@ A path whose owning component differs between the policy and head manifests is j
 | matches `protocol.protected` | protocol owners only (`paths.protected`) |
 | owned by no component | protocol owners; others fail when `unowned_paths: prohibited` (`paths.unowned`) |
 | a symbolic link | always a violation (`paths.symlink`) |
+| a submodule entry | always a violation (`paths.gitlink`): its contents cannot be judged |
+| differs from a component's path, or from another file, only by letter case or Unicode form | always a violation (`paths.case-collision`) |
+
+Component paths MUST NOT overlap after case folding and Unicode normalisation, and path segments MUST NOT end with a dot or a space. On case-insensitive filesystems such names are the same directory.
 
 Renames are a deletion plus an addition, and both ends are judged.
 
@@ -105,7 +113,17 @@ For each import an analyzer can resolve:
 
 A cycle in the component graph (declared and detected edges together) is `deps.cycle`.
 
-Unknowns: an import whose target is computed at run time; a relative import that resolves to no file; a source file in a programming language with no analyzer. With `--strict`, unknowns fail validation.
+Unknowns:
+
+- an import whose target is computed at run time
+- `require` used as a value, or any use of `createRequire`
+- a specifier containing a percent-escape or a backslash
+- a relative import that resolves to no file
+- source text the analyzer cannot classify with confidence and that mentions `import` or `require` (code inside a template literal, an ambiguous regular expression or division)
+- files under a tracked `node_modules` directory inside a component
+- a source file in a programming language with no analyzer
+
+With `--strict`, unknowns fail validation. Projects that need a hard guarantee about dependencies SHOULD run with `--strict`: without it, a determined author can hide a dependency behind an unknown.
 
 ### 6.2 Compatibility
 
@@ -126,7 +144,7 @@ Each component is `public` or `private` and declares a licence.
 
 Changing `visibility` or `license` is a protocol-owner manifest edit. An implementation SHOULD warn when a component goes from private to public, because its history may hold private material.
 
-**Export.** An implementation MUST be able to write the public surface to a separate directory, with a manifest marked `view: public` in which private components keep only their id, version, path, interfaces, compatibility range, visibility and licence. Owners, locks, grants and comments attached to private components MUST be removed, and private features with no interface paths MUST be omitted. Export MUST refuse to run when validation fails or the tree has uncommitted changes, and MUST verify that nothing private was written.
+**Export.** An implementation MUST be able to write the public surface to a separate directory, with a manifest marked `view: public` in which private components keep only their id, version, path, interfaces, compatibility range, visibility and licence. Owners, locks and grants of private components MUST be removed, as MUST every comment in the manifest (a comment's position does not reliably say which component it describes), and private features with no interface paths MUST be omitted. Export MUST refuse to run when validation fails or the tree has uncommitted changes, and MUST verify that nothing private was written.
 
 **Limits.** Declaring a component private does not conceal it inside a repository that is itself public. Confidentiality depends on publishing the export rather than the full tree, and on access control that is outside this specification. A product whose foundation is proprietary is not open-source software as a whole.
 
