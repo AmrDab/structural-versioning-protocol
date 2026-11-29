@@ -49,6 +49,8 @@ func TestOpen_ExportContainsOnlyThePublicSurface(t *testing.T) {
 		"features/clock/LICENSE",
 		"features/clock/src/index.ts",
 		"features/clock/tests/clock.test.ts",
+		"features/dice/LICENSE",
+		"features/dice/src/index.ts",
 		"features/greeting/LICENSE",
 		"features/greeting/src/index.ts",
 		"features/greeting/tests/greeting.test.ts",
